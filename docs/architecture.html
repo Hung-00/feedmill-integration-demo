@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kiến trúc tích hợp nhà máy</title>
+<meta name="claude:search" content="Trang giải thích kiến trúc của một demo tích hợp hệ thống cho nhà máy thức ăn chăn nuôi: ERP, trạm cân SOAP, RabbitMQ, PostgreSQL và ETL. Gồm sơ đồ hạ tầng AWS, topology RabbitMQ với retry và DLQ, sequence đối soát phiếu cân, so sánh quy trình triển khai local với ECS rolling update, bảng bảo mật và chi phí. Giống một bản vẽ kiến trúc kỹ thuật hoặc system design document.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: technical architecture document read by engineers and interviewers
+   IDEA an engineering drawing set: ruled panels, fine ink lines, one red ink for failure paths
+   PICTURE the AWS deployment drawing in the first screen; then message, sequence and deploy drawings
+   COLOUR stone ground, black ink, white panels, brick red only for error / rollback paths
+   TYPE Schibsted Grotesk 700 for titles + Schibsted Grotesk for text
+   LAYOUT title and conclusion across the top, full-width drawing beneath; sections stack, two-up only for the deploy comparison */
+:root{color-scheme:light dark;--bg:light-dark(#e7e4df,#171513);--ink:light-dark(#141414,#ece8e2);--panel:light-dark(#ffffff,#221f1c);--muted:light-dark(#57524c,#a8a29a);--line:light-dark(#b9b3ab,#4a453f);--brick:light-dark(#c8371e,#f2715a);--tint:light-dark(#f4f2ef,#1d1a18)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Schibsted Grotesk",system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
+.band{padding:clamp(28px,4vw,56px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font-size:clamp(32px,4.2vw,48px);line-height:1.05;letter-spacing:-.02em;margin:0 0 14px;text-wrap:balance;max-width:20ch}
+h2{font-size:clamp(22px,2.4vw,28px);line-height:1.15;letter-spacing:-.01em;margin:0 0 10px;text-wrap:balance}
+p{margin:0 0 12px;max-width:72ch}
+.lead{font-size:17px}
+.note{font-size:13px;color:var(--muted)}
+.top{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px 40px;align-items:end;margin-bottom:18px}
+@media(max-width:820px){.top{grid-template-columns:minmax(0,1fr)}}
+nav.scroll{display:flex;gap:6px 18px;flex-wrap:wrap;padding:12px max(5vw,16px);border-block:1px solid var(--line);background:var(--panel);font-size:15px}
+nav.scroll a{color:var(--ink);text-decoration:none;padding:8px 0;border-bottom:2px solid transparent}
+nav.scroll a:hover,nav.scroll a:focus-visible{border-bottom-color:var(--brick);outline:none}
+@media(min-width:900px){nav.scroll{position:sticky;top:0;z-index:2}}
+figure{margin:0;background:var(--panel);border:1px solid var(--line)}
+figcaption{padding:12px 16px;border-top:1px solid var(--line);font-size:14px;color:var(--muted)}
+figcaption b{color:var(--ink);font-weight:600}
+.wide{overflow-x:auto}
+.wide svg{display:block;width:100%;height:auto;min-width:880px}
+.pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px}
+@media(max-width:900px){.pair{grid-template-columns:minmax(0,1fr)}}
+.pair svg{display:block;width:100%;height:auto;min-width:440px}
+.pair h3{font-size:17px;margin:0;padding:12px 16px;border-bottom:1px solid var(--line)}
+section.band+section.band{padding-top:8px}
+.cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px 40px;align-items:start}
+@media(max-width:900px){.cols{grid-template-columns:minmax(0,1fr)}}
+table{border-collapse:collapse;width:100%;background:var(--panel);border:1px solid var(--line);font-size:15px}
+th,td{text-align:left;vertical-align:top;padding:10px 12px;border-bottom:1px solid var(--line)}
+th{font-weight:600;background:var(--tint)}
+td.n,th.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+code{font-size:.92em;overflow-wrap:anywhere}
+.bars{background:var(--panel);border:1px solid var(--line);padding:8px 16px}
+.bar{display:grid;grid-template-columns:minmax(0,14em) minmax(0,1fr) 4.5em;gap:12px;align-items:center;padding:7px 0;font-size:15px}
+.bar i{display:block;height:14px;background:var(--ink)}
+.bar b{text-align:right;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+.bar.total{border-top:1px solid var(--line);margin-top:4px;padding-top:12px}
+.bar.total i{background:transparent}
+.dg text{fill:var(--ink);font-family:"Schibsted Grotesk",system-ui,sans-serif;font-size:12.5px;paint-order:stroke;stroke:var(--panel);stroke-width:4px;stroke-linejoin:round}
+.dg .t{font-weight:700;font-size:13.5px}
+.dg .s{fill:var(--muted)}
+.dg .zone{fill:none;stroke:var(--line);stroke-dasharray:5 4}
+.dg .zl{fill:var(--muted);font-size:12px}
+.dg .box{fill:var(--panel);stroke:var(--ink);stroke-width:1.3}
+.dg .gate{stroke-width:2.6}
+.dg .hot .box{stroke:var(--brick)}
+.dg .hot .t{fill:var(--brick)}
+.dg .ed{fill:none;stroke:var(--ink);stroke-width:1.3}
+.dg .ed.hot{stroke:var(--brick)}
+.dg .ed.dash{stroke-dasharray:5 4}
+.dg .ah{fill:var(--ink)}
+.dg .ah.hot{fill:var(--brick)}
+.dg .el{font-size:12px}
+.dg .el.hot{fill:var(--brick)}
+.dg .life{stroke:var(--line);stroke-dasharray:4 4}
+.dg .frame{fill:none;stroke:var(--muted)}
+.dg .tag{fill:var(--tint);stroke:var(--muted)}
+@media(max-width:600px){table{font-size:13px}th,td{padding:6px 4px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 6px;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;font-weight:600}.bar{grid-template-columns:minmax(0,9em) minmax(0,1fr) 4em}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<header class="band">
+  <div class="wrap">
+    <div class="top">
+      <h1>Kiến trúc tích hợp nhà máy thức ăn chăn nuôi</h1>
+      <div>
+        <p class="lead">Middleware kéo đơn hàng từ ERP (REST) và phiếu cân từ trạm cân (SOAP), xử lý qua RabbitMQ với retry có trễ và hàng đợi lỗi (DLQ), ghi PostgreSQL rồi trả trạng thái <code>DELIVERED</code> về ERP.</p>
+        <p class="lead">Trên AWS, API Gateway là cửa vào duy nhất từ Internet; bản phát hành lỗi bị ECS tự rollback trong khi bản cũ vẫn phục vụ.</p>
+        <p class="note">Demo cá nhân (portfolio), hệ thống nguồn và dữ liệu đều là giả lập.</p>
+      </div>
+    </div>
+    <figure id="aws">
+      <div class="wide"><svg id="f-aws" class="dg" viewBox="0 0 1180 460" role="img" aria-label="Hạ tầng AWS: người dùng vào qua API Gateway, VPC link và Cloud Map tới ECS Fargate và EC2 host; ECS ghi RDS ở subnet dữ liệu; image từ ECR, secret từ SSM, log về CloudWatch"></svg></div>
+      <figcaption><b>Hạ tầng AWS ở Singapore.</b> Security group không mở cổng nào từ Internet; subnet dữ liệu không có route ra ngoài. ECS và EC2 kéo image từ ECR, ECS nhận secret từ SSM lúc khởi động. Không có Load Balancer hay NAT Gateway: VPC link + Cloud Map thay cho Load Balancer, public IP thay cho NAT.</figcaption>
+    </figure>
+  </div>
+</header>
+
+<nav class="scroll" aria-label="Các phần">
+  <a href="#message">Đường đi của message</a>
+  <a href="#reconcile">Đối soát phiếu cân</a>
+  <a href="#deploy">Triển khai và rollback</a>
+  <a href="#mapping">Local và AWS</a>
+  <a href="#security">Bảo mật</a>
+  <a href="#cost">Chi phí</a>
+</nav>
+
+<section class="band" id="message">
+  <div class="wrap">
+    <h2>Lỗi tạm thời thì chờ rồi thử lại, lỗi dữ liệu thì vào DLQ chờ người xử lý</h2>
+    <p>Consumer không bao giờ ngủ để chờ retry: message được đẩy sang một queue có TTL 5 giây, hết hạn thì tự quay về exchange chính. Mọi lần publish đều có publisher confirm, nên không message nào biến mất lặng lẽ.</p>
+    <figure>
+      <div class="wide"><svg id="f-mq" class="dg" viewBox="0 0 1180 400" role="img" aria-label="Topology RabbitMQ: pollers publish vào exchange chính, hai queue đưa tới consumer; lỗi tạm thời đi qua exchange retry và queue TTL 5 giây rồi quay lại; lỗi dữ liệu đi qua DLX vào hai DLQ, được replay về exchange chính"></svg></div>
+      <figcaption><b>Đường đỏ là đường lỗi.</b> Sau 5 lần retry vẫn lỗi thì message cũng vào DLQ. Replay chạy <b>đơn hàng trước, phiếu cân sau</b>, vì phiếu cân cần đơn đã có trong database. Log <code>DEAD_LETTER</code> ghi lý do; trên AWS, CloudWatch đếm dòng log này để báo động.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="band" id="reconcile">
+  <div class="wrap">
+    <h2>Một phiếu cân chỉ được đối soát khi đơn hàng đã có, và chỉ trả DELIVERED khi lệch trong ±0.5%</h2>
+    <p>Watermark của mỗi nguồn chỉ tiến lên sau khi RabbitMQ xác nhận đã nhận message, nên service có crash giữa chừng thì lần chạy sau vẫn lấy lại đúng chỗ. Phía nhận upsert theo thời điểm thay đổi ở nguồn: message trùng hay đến muộn không ghi đè được dữ liệu mới hơn.</p>
+    <figure>
+      <div class="wide"><svg id="f-seq" class="dg" viewBox="0 0 1060 640" role="img" aria-label="Sequence: poller đọc ERP, publish, chờ confirm rồi tiến watermark; consumer upsert đơn; phiếu cân tới thì retry nếu đơn chưa có, ghi OK và trả DELIVERED nếu lệch trong 0.5%, ghi DEVIATION nếu lệch nhiều hơn"></svg></div>
+      <figcaption><b>Phiếu cân tới trước đơn hàng là chuyện bình thường</b> (hai poller chạy độc lập), nên trường hợp này retry chứ không báo lỗi. Phiếu lệch quá ±0.5% được giữ ở trạng thái <code>DEVIATION</code> để kho kiểm tra cân hoặc hàng thiếu.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="band" id="deploy">
+  <div class="wrap">
+    <h2>Bản lỗi không chạm được vào dữ liệu: self-check chặn worker, health gate trả về bản cũ</h2>
+    <p>Hai quy trình cùng một nguyên tắc: image bất biến, cổng kiểm tra sức khoẻ có kèm version, tự rollback. Khác nhau ở bước in đậm: local dừng bản cũ rồi mới chạy bản mới, còn ECS chạy bản mới song song và chỉ dừng bản cũ khi bản mới đã khoẻ.</p>
+    <div class="pair">
+      <figure>
+        <h3>Local: <code>deploy.sh</code> trên Docker Compose</h3>
+        <div class="wide"><svg id="f-local" class="dg" viewBox="0 0 520 590" role="img" aria-label="Quy trình deploy local: pre-check, build, backup, dừng bản cũ chạy bản mới, health gate; đạt thì ghi .env, không đạt thì rollback về bản trước"></svg></div>
+        <figcaption>Lỗi ở ba bước đầu: dừng ngay, hệ thống chưa bị đổi gì. Backup database chạy trước mọi thay đổi.</figcaption>
+      </figure>
+      <figure>
+        <h3>AWS: <code>release.sh</code> và ECS circuit breaker</h3>
+        <div class="wide"><svg id="f-ecs" class="dg" viewBox="0 0 520 590" role="img" aria-label="Quy trình release trên ECS: build và push, đăng ký task definition, update-service, task mới chạy cạnh task cũ, health check; đạt thì dừng task cũ, lỗi ba lần thì circuit breaker rollback"></svg></div>
+        <figcaption>Health check của container dùng <code>/health/live</code> chứ không phải <code>/health</code>: database chập chờn không làm ECS giết task liên tục.</figcaption>
+      </figure>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="mapping">
+  <div class="wrap cols">
+    <div>
+      <h2>Local và AWS chạy cùng một image</h2>
+      <p>Một Dockerfile build ra một image dùng cho integration service, ETL và hai hệ thống giả lập; chỉ lệnh chạy và cấu hình khác nhau. Image build cho kiến trúc ARM64 (Graviton) khi lên AWS vì rẻ hơn khoảng 20%.</p>
+      <p>Amazon MQ cho RabbitMQ không có bản nhỏ ở Singapore (nhỏ nhất khoảng $125/tháng), nên RabbitMQ chạy trên EC2 cùng hai hệ thống giả lập, là những thứ team tích hợp không tự deploy ngoài đời thật.</p>
+    </div>
+    <table class="stack">
+      <thead><tr><th>Docker Compose</th><th>AWS</th></tr></thead>
+      <tbody>
+        <tr><td><code>integration</code></td><td>ECS Fargate ARM64, 0.25 vCPU, 0.5 GB</td></tr>
+        <tr><td><code>postgres</code></td><td>RDS PostgreSQL 16, db.t4g.micro, mã hoá</td></tr>
+        <tr><td><code>rabbitmq</code>, <code>erp</code>, <code>weighbridge</code></td><td>Docker trên EC2 t4g.micro, quản trị qua SSM, không SSH</td></tr>
+        <tr><td><code>etl</code></td><td>ECS task chạy theo lệnh, trả tiền theo giây</td></tr>
+        <tr><td>Port 8080 trên máy</td><td>API Gateway HTTP API, VPC link, Cloud Map</td></tr>
+        <tr><td><code>.env</code> giữ version đang chạy</td><td>Revision task definition của ECS service</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="band" id="security">
+  <div class="wrap">
+    <h2>Bảo mật được đặt ở từng giai đoạn, không dồn vào cuối</h2>
+    <table class="stack">
+      <thead><tr><th>Giai đoạn</th><th>Biện pháp</th></tr></thead>
+      <tbody>
+        <tr><td>Code</td><td>Parse XML từ hệ thống ngoài bằng <code>defusedxml</code> (chặn XML bomb, XXE); validate dữ liệu khi mapping, đơn vị lạ vào DLQ thay vì ghi sai</td></tr>
+        <tr><td>Build</td><td>Container chạy bằng user thường (uid 10001); <code>.dockerignore</code> loại file <code>.env</code> và dữ liệu vận hành; ECR quét lỗ hổng khi push</td></tr>
+        <tr><td>Artifact</td><td>Tag image bất biến: một version là đúng một bản build, rollback chắc chắn về đúng bản cũ</td></tr>
+        <tr><td>Bí mật</td><td>Mật khẩu sinh ngẫu nhiên, lưu SSM SecureString (mã hoá KMS), inject lúc container khởi động; không nằm trong image, task definition hay Git</td></tr>
+        <tr><td>Mạng</td><td>Không security group nào mở từ Internet; database ở subnet không có route ra ngoài; API Gateway là cửa vào duy nhất</td></tr>
+        <tr><td>Truy cập</td><td>IAM tối thiểu: ECS chỉ đọc đúng 3 secret; EC2 không mở SSH, bắt buộc IMDSv2, container không lấy được credential của máy</td></tr>
+        <tr><td>Vận hành</td><td>API quản trị cần header <code>X-Admin-Token</code>; API Gateway giới hạn 10 request/giây và ghi access log</td></tr>
+        <tr><td>Phát hành</td><td>Self-check cấu hình chặn bản lỗi trước khi chạm dữ liệu; backup trước khi deploy (local); rollback tự động</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="band" id="cost">
+  <div class="wrap cols">
+    <div>
+      <h2>Dưới $50 mỗi tháng khi chạy liên tục, khoảng $4.5 khi tạm dừng</h2>
+      <p>Database chiếm gần một nửa. Khi không demo, <code>pause.sh</code> đưa ECS về 0 task, dừng EC2 và RDS; chỉ còn phí lưu trữ. Không có Load Balancer (~$18) và NAT Gateway (~$43) nên giữ được dưới ngưỡng $50.</p>
+      <p class="note">Giá on-demand ap-southeast-1 lấy từ AWS Pricing API, tháng 12/2026; chưa tính thuế.</p>
+    </div>
+    <div class="bars" id="bars" role="img" aria-label="Chi phí theo hạng mục, đô la mỗi tháng"></div>
+  </div>
+</section>
+
+<script>
+{
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const defs = id => `<defs>${['','hot'].map(k => `<marker id="${id}-a${k}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path class="ah ${k}" d="M0,0 L10,5 L0,10 z"/></marker>`).join('')}</defs>`;
+
+function shape(n) {
+  const {x, y, w, h} = n;
+  if (n.k === 'db') {
+    const ry = 7;
+    return `<path class="box" d="M${x},${y+ry} a${w/2},${ry} 0 0 1 ${w},0 v${h-2*ry} a${w/2},${ry} 0 0 1 ${-w},0 z"/><path class="box" style="fill:none" d="M${x},${y+ry} a${w/2},${ry} 0 0 0 ${w},0"/>`;
+  }
+  if (n.k === 'hex') {
+    const d = 16;
+    return `<polygon class="box" points="${x+d},${y} ${x+w-d},${y} ${x+w},${y+h/2} ${x+w-d},${y+h} ${x+d},${y+h} ${x},${y+h/2}"/>`;
+  }
+  return `<rect class="box${n.k === 'gate' ? ' gate' : ''}" x="${x}" y="${y}" width="${w}" height="${h}" rx="5"/>`;
+}
+
+function node(n) {
+  const lines = n.t, cx = n.x + n.w / 2;
+  const top = n.k === 'db' ? n.y + 10 : n.y;
+  const inner = n.k === 'db' ? n.h - 10 : n.h;
+  const step = 18, block = (lines.length - 1) * step;
+  const y0 = top + inner / 2 - block / 2 + 5;
+  const txt = lines.map((s, i) => `<text class="${i ? 's' : 't'}" x="${cx}" y="${y0 + i * step}" text-anchor="middle">${esc(s)}</text>`).join('');
+  return `<g class="${n.hot ? 'hot' : ''}">${shape(n)}${txt}</g>`;
+}
+
+function edge(e, id) {
+  const d = e.p.map((p, i) => (i ? 'L' : 'M') + p[0] + ',' + p[1]).join(' ');
+  const cls = ['ed', e.hot ? 'hot' : '', e.dash ? 'dash' : ''].join(' ');
+  const end = e.noArrow ? '' : ` marker-end="url(#${id}-a${e.hot ? 'hot' : ''})"`;
+  const lab = e.l ? `<text class="el ${e.hot ? 'hot' : ''}" x="${e.lx}" y="${e.ly}" text-anchor="${e.a || 'middle'}">${esc(e.l)}</text>` : '';
+  return `<path class="${cls}" d="${d}"${end}/>` + lab;
+}
+
+function zone(z) {
+  return `<rect class="zone" x="${z.x}" y="${z.y}" width="${z.w}" height="${z.h}" rx="8"/><text class="zl" x="${z.lx}" y="${z.ly}" text-anchor="${z.a || 'start'}">${esc(z.l)}</text>`;
+}
+
+function draw(id, zones, nodes, edges) {
+  const svg = document.getElementById(id);
+  svg.innerHTML = defs(id) + zones.map(zone).join('') + edges.map(e => edge(e, id)).join('') + nodes.map(node).join('');
+}
+
+draw('f-aws',
+  [
+    {x:160, y:10, w:1010, h:440, l:'AWS ap-southeast-1 (Singapore)', lx:172, ly:30},
+    {x:420, y:44, w:740, h:296, l:'VPC', lx:432, ly:62},
+    {x:600, y:76, w:550, h:150, l:'Public subnets', lx:612, ly:93},
+    {x:600, y:238, w:550, h:90, l:'Data subnets', lx:1138, ly:255, a:'end'},
+  ],
+  [
+    {x:10, y:110, w:120, h:60, t:['Người dùng', 'trình duyệt']},
+    {x:190, y:100, w:180, h:80, t:['API Gateway', 'HTTP API, HTTPS', 'giới hạn 10 req/s']},
+    {x:440, y:110, w:110, h:60, t:['VPC link']},
+    {x:440, y:214, w:132, h:62, t:['Cloud Map', 'feedmill.internal']},
+    {x:630, y:104, w:200, h:72, t:['ECS Fargate ARM64', 'integration service', 'circuit breaker']},
+    {x:900, y:102, w:240, h:116, t:['EC2 t4g.micro', 'RabbitMQ 3.13 :5672', 'mock ERP :8001', 'mock trạm cân :8002']},
+    {x:690, y:262, w:160, h:58, k:'db', t:['RDS PostgreSQL 16', 'db.t4g.micro']},
+    {x:10, y:368, w:110, h:60, t:['Máy dev / CI', 'release.sh']},
+    {x:200, y:368, w:160, h:60, t:['ECR', 'tag bất biến']},
+    {x:610, y:368, w:170, h:60, t:['SSM Parameter Store', 'SecureString']},
+    {x:900, y:368, w:240, h:60, t:['CloudWatch', 'log, metric filter, alarm']},
+  ],
+  [
+    {p:[[130,140],[190,140]], l:'HTTPS', lx:160, ly:131},
+    {p:[[370,140],[440,140]]},
+    {p:[[550,140],[630,140]], l:'/* → :8080', lx:590, ly:131},
+    {p:[[495,110],[495,68],[1020,68],[1020,102]], l:'/erp/* → mock ERP :8001', lx:760, ly:61},
+    {p:[[495,170],[495,214]], dash:true, l:'tra IP:port', lx:503, ly:197, a:'start'},
+    {p:[[830,140],[900,140]], l:'AMQP, HTTP', lx:865, ly:131},
+    {p:[[760,176],[760,262]], l:'5432, TLS', lx:768, ly:202, a:'start'},
+    {p:[[120,398],[200,398]], l:'push', lx:160, ly:389},
+    {p:[[650,368],[650,176]], dash:true, l:'secrets', lx:658, ly:356, a:'start'},
+    {p:[[1020,218],[1020,368]], l:'log', lx:1028, ly:356, a:'start'},
+    {p:[[830,164],[870,164],[870,398],[900,398]]},
+  ]);
+
+draw('f-mq', [],
+  [
+    {x:10, y:160, w:130, h:70, t:['pollers', 'ERP REST', 'trạm cân SOAP']},
+    {x:230, y:160, w:160, h:70, k:'hex', t:['deheus.integration', 'topic exchange']},
+    {x:460, y:130, w:170, h:44, t:['q.sales_order']},
+    {x:460, y:216, w:170, h:44, t:['q.weighing_ticket']},
+    {x:700, y:160, w:160, h:70, t:['consumer', 'map, validate,', 'reconcile']},
+    {x:940, y:160, w:220, h:70, k:'db', t:['PostgreSQL', 'upsert idempotent']},
+    {x:700, y:30, w:160, h:56, k:'hex', hot:true, t:['deheus.retry']},
+    {x:460, y:30, w:170, h:56, hot:true, t:['q.retry.5s', 'TTL 5 giây']},
+    {x:700, y:300, w:160, h:56, k:'hex', hot:true, t:['deheus.dlx']},
+    {x:460, y:290, w:170, h:40, hot:true, t:['q.sales_order.dlq']},
+    {x:460, y:340, w:170, h:40, hot:true, t:['q.weighing_ticket.dlq']},
+  ],
+  [
+    {p:[[140,195],[230,195]], l:'publish', lx:185, ly:186},
+    {p:[[390,195],[425,195],[425,152],[460,152]]},
+    {p:[[390,195],[425,195],[425,238],[460,238]]},
+    {p:[[630,152],[665,152],[665,185],[700,185]]},
+    {p:[[630,238],[665,238],[665,205],[700,205]]},
+    {p:[[860,195],[940,195]], l:'upsert', lx:900, ly:186},
+    {p:[[780,160],[780,86]], hot:true, l:'lỗi tạm thời, lần 1-5', lx:790, ly:128, a:'start'},
+    {p:[[700,58],[630,58]], hot:true},
+    {p:[[460,58],[310,58],[310,160]], hot:true, l:'hết TTL, quay lại', lx:318, ly:112, a:'start'},
+    {p:[[780,230],[780,300]], hot:true, l:'lỗi dữ liệu hoặc hết retry', lx:790, ly:270, a:'start'},
+    {p:[[700,328],[665,328],[665,310],[630,310]], hot:true},
+    {p:[[700,328],[665,328],[665,360],[630,360]], hot:true},
+    {p:[[460,310],[420,310],[420,360],[460,360]], dash:true, noArrow:true},
+    {p:[[420,335],[300,335],[300,230]], dash:true, l:'replay qua Ops API', lx:310, ly:284, a:'start'},
+  ]);
+
+{
+  const svg = document.getElementById('f-seq');
+  const lanes = [['Mock ERP', 90], ['pollers', 300], ['RabbitMQ', 520], ['consumer', 740], ['PostgreSQL', 960]];
+  const X = Object.fromEntries(lanes.map(([n, x]) => [n, x]));
+  const msgs = [
+    [85, 'pollers', 'Mock ERP', 'GET changed_since=watermark'],
+    [120, 'Mock ERP', 'pollers', 'đơn mới hoặc vừa đổi', 'ret'],
+    [155, 'pollers', 'RabbitMQ', 'publish đơn hàng'],
+    [190, 'RabbitMQ', 'pollers', 'confirm', 'ret'],
+    [225, 'pollers', 'PostgreSQL', 'chỉ lúc này mới tiến watermark'],
+    [260, 'RabbitMQ', 'consumer', 'giao đơn hàng'],
+    [330, 'consumer', 'PostgreSQL', 'upsert đơn (bản cũ hơn bị bỏ qua)'],
+    [365, 'pollers', 'RabbitMQ', 'publish phiếu cân (SOAP)'],
+    [400, 'RabbitMQ', 'consumer', 'giao phiếu cân'],
+    [455, 'consumer', 'RabbitMQ', 'retry sau 5 giây, tối đa 5 lần', 'hot'],
+    [510, 'consumer', 'PostgreSQL', 'phiếu OK'],
+    [545, 'consumer', 'Mock ERP', 'ghi ngược DELIVERED'],
+    [600, 'consumer', 'PostgreSQL', 'phiếu DEVIATION, chờ kho kiểm tra'],
+  ];
+  const sections = [[420, 'đơn chưa đồng bộ'], [475, 'lệch trong ±0.5%'], [565, 'lệch quá ±0.5%']];
+  let out = defs('f-seq');
+  out += lanes.map(([n, x]) => `<line class="life" x1="${x}" y1="50" x2="${x}" y2="630"/>`).join('');
+  out += `<rect class="frame" x="30" y="420" width="1000" height="212"/>`;
+  out += sections.map(([y, l], i) => (i ? `<line class="life" x1="30" y1="${y}" x2="1030" y2="${y}"/>` : '') +
+    `<text class="zl" x="${i ? 40 : 84}" y="${y + 17}">[${esc(l)}]</text>`).join('');
+  out += `<rect class="tag" x="30" y="420" width="44" height="24"/><text class="t" x="52" y="437" text-anchor="middle">alt</text>`;
+  out += msgs.map(([y, a, b, l, k]) => {
+    const x1 = X[a], x2 = X[b], dir = x2 > x1 ? 1 : -1;
+    return edge({p:[[x1 + dir * 4, y], [x2 - dir * 4, y]], hot: k === 'hot', dash: k === 'ret', l, lx:(x1 + x2) / 2, ly:y - 7}, 'f-seq');
+  }).join('');
+  out += node({x:660, y:280, w:160, h:30, t:['map SAP, quy đổi kg']});
+  out += lanes.map(([n, x]) => node({x:x - 75, y:10, w:150, h:40, t:[n]})).join('');
+  svg.innerHTML = out;
+}
+
+const flow = (id, steps, ok, fail) => {
+  let top = 16;
+  const nodes = steps.map((s, i) => {
+    const h = s.length > 1 ? 56 : 44;
+    const n = {x:110, y:top, w:300, h, t:s, k:(i === steps.length - 1 || s.bold) ? 'gate' : ''};
+    top += h + 28;
+    return n;
+  });
+  const edges = [];
+  for (let i = 0; i < nodes.length - 1; i++) edges.push({p:[[260, nodes[i].y + nodes[i].h], [260, nodes[i + 1].y]]});
+  const g = nodes[nodes.length - 1], gb = g.y + g.h;
+  nodes.push({x:20, y:gb + 44, w:220, h:56, t:ok[0]}, {x:280, y:gb + 44, w:220, h:56, hot:true, t:fail[0]}, {x:280, y:gb + 134, w:220, h:56, hot:true, t:fail[1]});
+  edges.push({p:[[200, gb], [200, gb + 22], [130, gb + 22], [130, gb + 44]], l:'đạt', lx:165, ly:gb + 16});
+  edges.push({p:[[320, gb], [320, gb + 22], [390, gb + 22], [390, gb + 44]], hot:true, l:'không đạt', lx:355, ly:gb + 16});
+  edges.push({p:[[390, gb + 100], [390, gb + 134]], hot:true});
+  if (ok[1]) { nodes.push({x:20, y:gb + 134, w:220, h:56, t:ok[1]}); edges.push({p:[[130, gb + 100], [130, gb + 134]]}); }
+  draw(id, [], nodes, edges);
+};
+
+const mark = (a) => Object.assign(a, {bold:true});
+flow('f-local',
+  [['Pre-check RabbitMQ, PostgreSQL'], ['Build image, tag đã có thì dùng lại'], ['Backup database (pg_dump)'],
+   mark(['Dừng bản cũ, chạy bản mới', 'message chờ trong queue durable']), ['Health gate tối đa 60 giây', '/health = 200 và đúng version']],
+  [['Ghi version vào .env', 'giữ nguyên khi khởi động lại']],
+  [['Chạy lại bản trước', 'cấu hình cũ, image cũ'], ['Bản cũ healthy', 'báo lỗi, hệ thống ổn định']]);
+flow('f-ecs',
+  [['Build arm64, push lên ECR'], ['Đăng ký task definition mới'], ['update-service'],
+   mark(['Task mới chạy cạnh task cũ', 'bản cũ vẫn phục vụ']), ['Health check /health/live', 'lỗi 3 lần liên tiếp = unhealthy']],
+  [['Dừng task cũ', 'deployment COMPLETED'], ['release.sh kiểm tra /health', 'ETL chuyển sang cùng image']],
+  [['3 task mới đều lỗi', 'circuit breaker: FAILED'], ['ECS tự rollback', 'bản cũ chưa từng dừng']]);
+
+const costs = [['RDS db.t4g.micro + 20 GB', 21.0], ['Fargate ARM64 0.25 vCPU', 9.0], ['EC2 t4g.micro + 10 GB', 8.7], ['2 public IPv4', 7.3], ['DNS, log, API Gateway, ECR', 1.5]];
+const max = Math.max(...costs.map(c => c[1])), total = costs.reduce((s, c) => s + c[1], 0);
+document.getElementById('bars').innerHTML = costs.map(([n, v]) =>
+  `<div class="bar"><span>${esc(n)}</span><i style="width:${(v / max * 100).toFixed(1)}%"></i><b>$${v.toFixed(1)}</b></div>`).join('') +
+  `<div class="bar total"><span><b style="text-align:left">Tổng mỗi tháng</b></span><i></i><b>$${total.toFixed(1)}</b></div>`;
+}
+</script>
+</body>
+</html>
