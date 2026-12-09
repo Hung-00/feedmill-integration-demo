@@ -8,6 +8,7 @@ SOAP operation: GetTickets(SinceTicketNo) tại POST /WeighbridgeService.asmx
 import os
 import random
 import threading
+import time
 import xml.etree.ElementTree as ET
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -18,6 +19,8 @@ from fastapi import FastAPI, Request, Response
 ERP_URL = os.getenv("ERP_URL", "http://localhost:8001")
 TICKET_INTERVAL = float(os.getenv("TICKET_INTERVAL", "10"))
 DEVIATION_RATE = float(os.getenv("DEVIATION_RATE", "0.15"))
+# Giới hạn số phiếu giữ trong RAM (lớn hơn ERP_MAX_ORDERS để không cân lại đơn ERP vẫn còn giữ)
+MAX_TICKETS = int(os.getenv("WB_MAX_TICKETS", "5000"))
 
 SOAP_NS = "http://schemas.xmlsoap.org/soap/envelope/"
 WB_NS = "http://deheus.local/weighbridge"
@@ -25,9 +28,11 @@ WB_NS = "http://deheus.local/weighbridge"
 UNIT_KG = {"BAG": 25, "BAO": 25, "TON": 1000, "KG": 1}
 
 _tickets: list[dict] = []
-_ticketed: set[str] = set()
+_ticketed: dict[str, None] = {}  # tập có thứ tự (dict) → bỏ được phần tử cũ nhất
 _lock = threading.Lock()
-_seq = 70000
+# Số phiếu khởi điểm tăng theo thời gian (1 số/giây): nếu đánh số lại từ đầu sau khi restart,
+# phiếu mới sẽ có số <= watermark của integration → bị bỏ qua, hoặc trùng số phiếu cũ → bị ON CONFLICT bỏ qua.
+_seq = int(time.time()) - 1_700_000_000
 
 
 def _random_plate() -> str:
@@ -60,7 +65,11 @@ def generate_ticket() -> dict | None:
             "WeighedAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         }
         _tickets.append(ticket)
-        _ticketed.add(order["VBELN"])
+        _ticketed[order["VBELN"]] = None
+        if len(_tickets) > MAX_TICKETS:
+            del _tickets[: len(_tickets) - MAX_TICKETS]
+        while len(_ticketed) > MAX_TICKETS:
+            del _ticketed[next(iter(_ticketed))]
     return ticket
 
 

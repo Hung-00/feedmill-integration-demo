@@ -97,42 +97,51 @@ class Publisher:
 
 def consume(handlers: dict[str, Callable[[dict], None]]):
     conn = connect()
-    ch = conn.channel()
-    declare_topology(ch)
-    ch.basic_qos(prefetch_count=10)
+    try:
+        ch = conn.channel()
+        declare_topology(ch)
+        ch.basic_qos(prefetch_count=10)
+        # Bản copy gửi sang retry/DLQ phải được broker xác nhận TRƯỚC khi ack message gốc;
+        # nếu không, broker sập đúng lúc đó sẽ làm mất message (phá vỡ at-least-once).
+        ch.confirm_delivery()
 
-    def dead_letter(method, props, body, reason: str):
-        headers = {**(props.headers or {}), "x-error": reason[:500], "x-failed-by": config.APP_VERSION}
-        ch.basic_publish(DLX, method.routing_key, body, _props(props.message_id, headers))
-        ch.basic_ack(method.delivery_tag)
-        metrics.inc("messages_dead_lettered_total", route=method.routing_key)
-
-    def on_message(ch_, method, props, body):
-        rk = method.routing_key
-        retries = int((props.headers or {}).get("x-retry", 0))
-        try:
-            handlers[rk](json.loads(body))
+        def dead_letter(method, props, body, reason: str):
+            headers = {**(props.headers or {}), "x-error": reason[:500], "x-failed-by": config.APP_VERSION}
+            ch.basic_publish(DLX, method.routing_key, body, _props(props.message_id, headers), mandatory=True)
             ch.basic_ack(method.delivery_tag)
-            metrics.inc("messages_processed_total", route=rk)
-        except RetryableError as e:
-            if retries < MAX_RETRIES:
-                log.warning("[%s] %s → retry %d/%d sau %ds", props.message_id, e, retries + 1, MAX_RETRIES,
-                            RETRY_DELAY_MS // 1000)
-                headers = {**(props.headers or {}), "x-retry": retries + 1, "x-last-error": str(e)[:500]}
-                ch.basic_publish(RETRY_EXCHANGE, rk, body, _props(props.message_id, headers))
-                ch.basic_ack(method.delivery_tag)
-                metrics.inc("messages_retried_total", route=rk)
-            else:
-                log.error("[%s] hết số lần retry → DLQ: %s", props.message_id, e)
-                dead_letter(method, props, body, f"retries exhausted: {e}")
-        except Exception as e:  # MappingError hoặc lỗi không lường trước → không retry vô hạn
-            log.error("[%s] lỗi không thể retry → DLQ: %s", props.message_id, e)
-            dead_letter(method, props, body, f"{type(e).__name__}: {e}")
+            metrics.inc("messages_dead_lettered_total", route=method.routing_key)
+            # Token cố định để CloudWatch metric filter / grep đếm được số message vào DLQ
+            log.error("[%s] DEAD_LETTER route=%s: %s", props.message_id, method.routing_key, reason)
 
-    for queue in ROUTES.values():
-        ch.basic_consume(queue, on_message)
-    log.info("Consumer đang lắng nghe %s", list(ROUTES.values()))
-    ch.start_consuming()
+        def on_message(ch_, method, props, body):
+            rk = method.routing_key
+            retries = int((props.headers or {}).get("x-retry", 0))
+            try:
+                handlers[rk](json.loads(body))
+                ch.basic_ack(method.delivery_tag)
+                metrics.inc("messages_processed_total", route=rk)
+            except RetryableError as e:
+                if retries < MAX_RETRIES:
+                    log.warning("[%s] %s → retry %d/%d sau %ds", props.message_id, e, retries + 1, MAX_RETRIES,
+                                RETRY_DELAY_MS // 1000)
+                    headers = {**(props.headers or {}), "x-retry": retries + 1, "x-last-error": str(e)[:500]}
+                    ch.basic_publish(RETRY_EXCHANGE, rk, body, _props(props.message_id, headers), mandatory=True)
+                    ch.basic_ack(method.delivery_tag)
+                    metrics.inc("messages_retried_total", route=rk)
+                else:
+                    dead_letter(method, props, body, f"retries exhausted: {e}")
+            except Exception as e:  # MappingError hoặc lỗi không lường trước → không retry vô hạn
+                dead_letter(method, props, body, f"{type(e).__name__}: {e}")
+
+        for queue in ROUTES.values():
+            ch.basic_consume(queue, on_message)
+        log.info("Consumer đang lắng nghe %s", list(ROUTES.values()))
+        ch.start_consuming()
+    finally:
+        try:
+            conn.close()  # tránh rò rỉ connection mỗi lần consumer_loop kết nối lại
+        except Exception:
+            pass
 
 
 def queue_depths() -> dict[str, int]:

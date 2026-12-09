@@ -192,9 +192,14 @@ def load_production_batches(source_file: str, checksum: str, records: list[dict]
                        %(target_kg)s, %(actual_kg)s, %(yield_deviation_pct)s, %(moisture_pct)s, %(quality_flag)s,
                        %(operator)s, %(source_file)s)
                    ON CONFLICT (batch_id) DO UPDATE SET
-                       actual_kg=EXCLUDED.actual_kg, end_time=EXCLUDED.end_time, duration_min=EXCLUDED.duration_min,
+                       -- file export lại (đã sửa) thay thế TOÀN BỘ bản ghi cũ; cập nhật thiếu cột sẽ làm
+                       -- yield_deviation_pct (tính theo target mới) mâu thuẫn với target_kg cũ
+                       line=EXCLUDED.line, recipe=EXCLUDED.recipe, start_time=EXCLUDED.start_time,
+                       end_time=EXCLUDED.end_time, duration_min=EXCLUDED.duration_min,
+                       target_kg=EXCLUDED.target_kg, actual_kg=EXCLUDED.actual_kg,
                        yield_deviation_pct=EXCLUDED.yield_deviation_pct, moisture_pct=EXCLUDED.moisture_pct,
-                       quality_flag=EXCLUDED.quality_flag, source_file=EXCLUDED.source_file, loaded_at=now()""",
+                       quality_flag=EXCLUDED.quality_flag, operator=EXCLUDED.operator,
+                       source_file=EXCLUDED.source_file, loaded_at=now()""",
                 [{**r, "source_file": source_file} for r in records],
             )
         c.execute(

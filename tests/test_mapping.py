@@ -1,6 +1,6 @@
 import pytest
 
-from integration.errors import MappingError
+from integration.errors import MappingError, SoapFaultError
 from integration.mapping import map_erp_order, map_ticket, parse_weighbridge_response, reconcile
 
 
@@ -49,6 +49,19 @@ def test_missing_field_and_bad_date():
         map_erp_order(erp_order(ERDAT="19/11/2026"))
 
 
+def test_non_numeric_quantity_is_mapping_error():
+    # Trước đây lọt ra ValueError chung chung; giờ được phân loại đúng là lỗi dữ liệu
+    raw = erp_order()
+    raw["ITEMS"][0]["KWMENG"] = "abc"
+    with pytest.raises(MappingError, match="không hợp lệ"):
+        map_erp_order(raw)
+
+
+def test_unknown_status_is_mapping_error():
+    with pytest.raises(MappingError, match="trạng thái"):
+        map_erp_order(erp_order(STATUS="SHIPPED"))
+
+
 SOAP_OK = b"""<?xml version='1.0' encoding='utf-8'?>
 <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body>
 <GetTicketsResponse xmlns="http://deheus.local/weighbridge"><Tickets>
@@ -69,8 +82,18 @@ def test_soap_fault_raises():
     fault = b"""<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body>
     <soap:Fault><faultcode>soap:Client</faultcode><faultstring>boom</faultstring></soap:Fault>
     </soap:Body></soap:Envelope>"""
-    with pytest.raises(RuntimeError, match="boom"):
+    with pytest.raises(SoapFaultError, match="boom") as exc:
         parse_weighbridge_response(fault)
+    assert exc.value.is_client_fault
+
+
+def test_xml_entity_expansion_is_blocked():
+    # XML từ hệ thống ngoài: entity expansion ("billion laughs") phải bị chặn
+    bomb = b"""<?xml version="1.0"?>
+<!DOCTYPE x [<!ENTITY a "aaaaaaaaaa"><!ENTITY b "&a;&a;&a;&a;&a;&a;&a;&a;&a;&a;">]>
+<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body>&b;</soap:Body></soap:Envelope>"""
+    with pytest.raises(ValueError):  # defusedxml.EntitiesForbidden
+        parse_weighbridge_response(bomb)
 
 
 def test_ticket_with_negative_net_is_rejected():

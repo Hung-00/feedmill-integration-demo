@@ -42,11 +42,13 @@ def handle_weighing_ticket(raw: dict):
         raise RetryableError(f"Đơn {ticket['order_id']} chưa được đồng bộ từ ERP")
 
     status, deviation = mapping.reconcile(ordered_kg, ticket["net_kg"], config.RECONCILE_TOLERANCE_PCT)
-    db.insert_ticket({**ticket, "reconcile_status": status, "deviation_pct": deviation})
-    metrics.inc("tickets_reconciled_total", status=status)
+    if db.insert_ticket({**ticket, "reconcile_status": status, "deviation_pct": deviation}):
+        metrics.inc("tickets_reconciled_total", status=status)  # message retry/replay không đếm trùng
 
     if status == "OK":
-        _erp.update_status(ticket["order_id"], "DELIVERED")  # write-back 2 chiều
+        # Write-back 2 chiều. Chỉ gọi 1 lần: lỗi → RetryableError → retry qua TTL queue,
+        # không retry tại chỗ (sẽ chặn consumer và heartbeat của RabbitMQ). ERP idempotent nên gọi lại an toàn.
+        _erp.update_status(ticket["order_id"], "DELIVERED", attempts=1)
         log.info("Phiếu %s khớp đơn %s (lệch %.2f%%) → ERP: DELIVERED",
                  ticket["ticket_no"], ticket["order_id"], deviation)
     else:

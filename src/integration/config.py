@@ -18,5 +18,8 @@ UNIT_ALIASES = {
     for alias, target in [pair.split(":", 1)]
 }
 
-# Giả lập bản phát hành lỗi để demo auto-rollback
+# Giả lập bản phát hành lỗi để demo auto-rollback (self-check lúc khởi động sẽ fail)
 FAIL_HEALTHCHECK = os.getenv("FAIL_HEALTHCHECK", "false").lower() == "true"
+
+# Token cho các API quản trị /admin/* (header X-Admin-Token). Để trống = tắt các API này.
+ADMIN_TOKEN = os.getenv("ADMIN_TOKEN", "")

@@ -2,12 +2,15 @@
 
 Thuần hàm (không I/O) để unit test dễ dàng.
 """
-import xml.etree.ElementTree as ET
 from datetime import datetime
 
-from .errors import MappingError
+# XML đến từ hệ thống bên ngoài → parse bằng defusedxml (chặn entity expansion / XXE)
+from defusedxml import ElementTree as ET
+
+from .errors import MappingError, SoapFaultError
 
 UNIT_TO_KG = {"KG": 1.0, "BAG": 25.0, "TON": 1000.0}
+ORDER_STATUSES = {"OPEN", "DELIVERED", "CANCELLED"}
 
 SOAP_NS = {
     "soap": "http://schemas.xmlsoap.org/soap/envelope/",
@@ -44,6 +47,8 @@ def map_erp_order(raw: dict, unit_aliases: dict[str, str] | None = None) -> dict
             })
         if not lines:
             raise MappingError(f"Đơn {order_id}: không có dòng hàng")
+        if raw["STATUS"] not in ORDER_STATUSES:
+            raise MappingError(f"Đơn {order_id}: trạng thái '{raw['STATUS']}' không hợp lệ")
         return {
             "order_id": raw["VBELN"],
             "customer_code": raw["KUNNR"],
@@ -55,8 +60,27 @@ def map_erp_order(raw: dict, unit_aliases: dict[str, str] | None = None) -> dict
             "lines": lines,
             "source_changed_at": raw["CHANGED_AT"],
         }
+    except MappingError:
+        raise
     except KeyError as e:
-        raise MappingError(f"Đơn {order_id}: thiếu trường bắt buộc {e}")
+        raise MappingError(f"Đơn {order_id}: thiếu trường bắt buộc {e}") from e
+    except (TypeError, ValueError, AttributeError) as e:  # vd. KWMENG='abc', MATNR=None
+        raise MappingError(f"Đơn {order_id}: dữ liệu không hợp lệ ({e})") from e
+
+
+def _fault_error(fault) -> SoapFaultError:
+    return SoapFaultError((fault.findtext("faultcode") or "").strip(),
+                          (fault.findtext("faultstring") or "").strip())
+
+
+def parse_soap_fault(xml_text: str | bytes) -> SoapFaultError | None:
+    """Trả về lỗi nếu body là SOAP Fault; None nếu không phải (kể cả khi body không phải XML)."""
+    try:
+        root = ET.fromstring(xml_text)
+    except (ET.ParseError, ValueError):  # ValueError: defusedxml chặn nội dung nguy hiểm
+        return None
+    fault = root.find(".//soap:Fault", SOAP_NS)
+    return _fault_error(fault) if fault is not None else None
 
 
 def parse_weighbridge_response(xml_text: str | bytes) -> list[dict]:
@@ -64,7 +88,7 @@ def parse_weighbridge_response(xml_text: str | bytes) -> list[dict]:
     root = ET.fromstring(xml_text)
     fault = root.find(".//soap:Fault", SOAP_NS)
     if fault is not None:
-        raise RuntimeError(f"SOAP Fault: {fault.findtext('faultstring')}")
+        raise _fault_error(fault)
     return [
         {child.tag.split("}", 1)[-1]: (child.text or "").strip() for child in ticket}
         for ticket in root.iterfind(".//wb:Ticket", SOAP_NS)
