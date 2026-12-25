@@ -1,9 +1,9 @@
 """RabbitMQ: topology, publisher (có publisher confirm) và consumer (retry + DLQ).
 
 Topology:
-  deheus.integration (topic) ──rk──► q.sales_order / q.weighing_ticket
-  deheus.retry (topic) ──► q.retry.5s (TTL 5s) ──dead-letter──► deheus.integration   (retry có trễ)
-  deheus.dlx (topic) ──► q.*.dlq                                                    (lỗi vĩnh viễn)
+  feedmill.integration (topic) ──rk──► q.sales_order / q.weighing_ticket
+  feedmill.retry (topic) ──► q.retry.5s (TTL 5s) ──dead-letter──► feedmill.integration   (retry có trễ)
+  feedmill.dlx (topic) ──► q.*.dlq                                                    (lỗi vĩnh viễn)
 """
 import json
 import logging
@@ -17,9 +17,9 @@ from .errors import RetryableError
 
 log = logging.getLogger(__name__)
 
-EXCHANGE = "deheus.integration"
-RETRY_EXCHANGE = "deheus.retry"
-DLX = "deheus.dlx"
+EXCHANGE = "feedmill.integration"
+RETRY_EXCHANGE = "feedmill.retry"
+DLX = "feedmill.dlx"
 RETRY_QUEUE = "q.retry.5s"
 RETRY_DELAY_MS = 5000
 MAX_RETRIES = 5

@@ -57,7 +57,7 @@ class ErpClient:
 SOAP_GET_TICKETS = """<?xml version="1.0" encoding="utf-8"?>
 <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
   <soap:Body>
-    <GetTickets xmlns="http://deheus.local/weighbridge">
+    <GetTickets xmlns="http://feedmill.local/weighbridge">
       <SinceTicketNo>{since}</SinceTicketNo>
     </GetTickets>
   </soap:Body>
@@ -85,6 +85,6 @@ class WeighbridgeClient:
             inspect_5xx=_soap_fault_on_5xx,
             content=SOAP_GET_TICKETS.format(since=int(since_ticket_no)),
             headers={"Content-Type": "text/xml; charset=utf-8",
-                     "SOAPAction": "http://deheus.local/weighbridge/GetTickets"},
+                     "SOAPAction": "http://feedmill.local/weighbridge/GetTickets"},
         )
         return parse_weighbridge_response(resp.content)

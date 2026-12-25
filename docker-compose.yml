@@ -1,6 +1,6 @@
-name: deheus-integration
+name: feedmill-integration
 
-# Các image tự build (deheus/...) KHÔNG được kéo từ Docker Hub (pull_policy build/never):
+# Các image tự build (feedmill/...) KHÔNG được kéo từ Docker Hub (pull_policy build/never):
 # nếu có ai đó publish image trùng tên lên Docker Hub, Compose cũng không tải nhầm về chạy.
 
 services:
@@ -19,22 +19,22 @@ services:
     image: postgres:16-alpine
     restart: unless-stopped
     environment:
-      POSTGRES_USER: deheus
-      POSTGRES_PASSWORD: deheus
+      POSTGRES_USER: feedmill
+      POSTGRES_PASSWORD: feedmill
       POSTGRES_DB: integration
     ports:
       - "5433:5432"     # 5433 để tránh đụng Postgres cài sẵn trên máy
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U deheus -d integration"]
+      test: ["CMD-SHELL", "pg_isready -U feedmill -d integration"]
       interval: 5s
       retries: 20
 
   # --- Hệ thống nguồn (mock) ---
   erp:
     build: .
-    image: deheus/demo-base:latest
+    image: feedmill/demo-base:latest
     pull_policy: build
     restart: unless-stopped
     command: ["uvicorn", "erp_mock.app:app", "--host", "0.0.0.0", "--port", "8001"]
@@ -48,7 +48,7 @@ services:
 
   weighbridge:
     build: .
-    image: deheus/demo-base:latest
+    image: feedmill/demo-base:latest
     pull_policy: build
     restart: unless-stopped
     depends_on: [erp]
@@ -66,7 +66,7 @@ services:
       context: .
       args:
         APP_VERSION: ${IMAGE_TAG:-dev}
-    image: deheus/integration:${IMAGE_TAG:-dev}
+    image: feedmill/integration:${IMAGE_TAG:-dev}
     pull_policy: never
     restart: unless-stopped
     depends_on:
@@ -78,7 +78,7 @@ services:
       ERP_URL: http://erp:8001
       WEIGHBRIDGE_URL: http://weighbridge:8002
       RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/%2F
-      DATABASE_URL: postgresql://deheus:deheus@postgres:5432/integration
+      DATABASE_URL: postgresql://feedmill:feedmill@postgres:5432/integration
       POLL_INTERVAL: "5"
       UNIT_ALIASES: ${UNIT_ALIASES:-}
       FAIL_HEALTHCHECK: ${FAIL_HEALTHCHECK:-false}
@@ -90,7 +90,7 @@ services:
   # --- ETL batch: chạy theo yêu cầu: docker compose run --rm etl ---
   etl:
     build: .
-    image: deheus/demo-base:latest
+    image: feedmill/demo-base:latest
     pull_policy: build
     profiles: ["tools"]
     # Image mặc định chạy non-root; riêng tool ETL local chạy root vì bind mount ./data
@@ -100,7 +100,7 @@ services:
       postgres: { condition: service_healthy }
     command: ["python", "-m", "etl.production_etl", "data/inbox"]
     environment:
-      DATABASE_URL: postgresql://deheus:deheus@postgres:5432/integration
+      DATABASE_URL: postgresql://feedmill:feedmill@postgres:5432/integration
     volumes:
       - ./data:/app/data
 

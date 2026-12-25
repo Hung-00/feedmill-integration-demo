@@ -14,7 +14,7 @@ cd "$(dirname "$0")/.."
 VERSION="${1:?Cách dùng: deploy.sh <version>}"
 ENV_FILE=".env"
 HEALTH_TIMEOUT=60
-IMAGE="deheus/integration:$VERSION"
+IMAGE="feedmill/integration:$VERSION"
 
 env_get() { { grep -E "^$1=" "$ENV_FILE" 2>/dev/null || true; } | tail -n 1 | cut -d= -f2- | tr -d '\r'; }
 env_set() {  # cập nhật 1 biến trong .env, giữ nguyên các dòng khác
@@ -81,7 +81,7 @@ fi
 log "3/5 Backup database trước khi deploy"
 mkdir -p deploy/backups
 backup="deploy/backups/pre-${VERSION}-$(date +%Y%m%d%H%M%S).sql"
-docker compose exec -T postgres pg_dump -U deheus integration > "$backup" \
+docker compose exec -T postgres pg_dump -U feedmill integration > "$backup" \
   || fail "Backup lỗi – dừng deploy, chưa thay đổi gì"
 log "   → $backup ($(wc -c < "$backup") bytes)"
 

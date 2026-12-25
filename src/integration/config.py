@@ -5,7 +5,7 @@ APP_VERSION = os.getenv("APP_VERSION", "dev")
 ERP_URL = os.getenv("ERP_URL", "http://localhost:8001")
 WEIGHBRIDGE_URL = os.getenv("WEIGHBRIDGE_URL", "http://localhost:8002")
 RABBITMQ_URL = os.getenv("RABBITMQ_URL", "amqp://guest:guest@localhost:5672/%2F")
-DATABASE_URL = os.getenv("DATABASE_URL", "postgresql://deheus:deheus@localhost:5433/integration")
+DATABASE_URL = os.getenv("DATABASE_URL", "postgresql://feedmill:feedmill@localhost:5433/integration")
 
 POLL_INTERVAL = float(os.getenv("POLL_INTERVAL", "5"))
 RECONCILE_TOLERANCE_PCT = float(os.getenv("RECONCILE_TOLERANCE_PCT", "0.5"))

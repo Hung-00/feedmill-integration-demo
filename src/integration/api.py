@@ -7,7 +7,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 
 from . import broker, config, db, metrics
 
-app = FastAPI(title="De Heus Integration Service – Ops API", version=config.APP_VERSION)
+app = FastAPI(title="Feed Mill Integration Service – Ops API", version=config.APP_VERSION)
 
 # worker.py ghi vào đây: các thread nền (để health check biết chúng còn sống)
 # và kết quả self-check lúc khởi động.

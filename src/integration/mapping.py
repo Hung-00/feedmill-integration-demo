@@ -14,7 +14,7 @@ ORDER_STATUSES = {"OPEN", "DELIVERED", "CANCELLED"}
 
 SOAP_NS = {
     "soap": "http://schemas.xmlsoap.org/soap/envelope/",
-    "wb": "http://deheus.local/weighbridge",
+    "wb": "http://feedmill.local/weighbridge",
 }
 
 

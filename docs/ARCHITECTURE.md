@@ -52,14 +52,14 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-    PUB["pollers"] -- "erp.sales_order.changed<br/>weighbridge.ticket.created" --> EX{{"deheus.integration<br/>topic"}}
+    PUB["pollers"] -- "erp.sales_order.changed<br/>weighbridge.ticket.created" --> EX{{"feedmill.integration<br/>topic"}}
     EX --> QS["q.sales_order"]
     EX --> QT["q.weighing_ticket"]
     QS & QT --> CON["consumer"]
-    CON -- "RetryableError<br/>(lần thứ 1-5)" --> RX{{"deheus.retry"}}
+    CON -- "RetryableError<br/>(lần thứ 1-5)" --> RX{{"feedmill.retry"}}
     RX --> RQ["q.retry.5s<br/>TTL 5 giây"]
     RQ -- "hết TTL: dead-letter<br/>về exchange chính" --> EX
-    CON -- "MappingError hoặc<br/>hết 5 lần retry" --> DLX{{"deheus.dlx"}}
+    CON -- "MappingError hoặc<br/>hết 5 lần retry" --> DLX{{"feedmill.dlx"}}
     DLX --> DS["q.sales_order.dlq"]
     DLX --> DT["q.weighing_ticket.dlq"]
     DS & DT -. "POST /admin/dlq/{queue}/replay<br/>(sau khi đã sửa mapping/dữ liệu)" .-> EX

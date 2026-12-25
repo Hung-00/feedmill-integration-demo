@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;600;700&display=swap" rel="stylesheet">
 <style>
-/* VOICE work: technical architecture document read by engineers and interviewers
+/* VOICE work: technical architecture document read by engineers
    IDEA an engineering drawing set: ruled panels, fine ink lines, one red ink for failure paths
    PICTURE the AWS deployment drawing in the first screen; then message, sequence and deploy drawings
    COLOUR stone ground, black ink, white panels, brick red only for error / rollback paths
@@ -280,14 +280,14 @@ draw('f-aws',
 draw('f-mq', [],
   [
     {x:10, y:160, w:130, h:70, t:['pollers', 'ERP REST', 'trạm cân SOAP']},
-    {x:230, y:160, w:160, h:70, k:'hex', t:['deheus.integration', 'topic exchange']},
+    {x:230, y:160, w:160, h:70, k:'hex', t:['feedmill.integration', 'topic exchange']},
     {x:460, y:130, w:170, h:44, t:['q.sales_order']},
     {x:460, y:216, w:170, h:44, t:['q.weighing_ticket']},
     {x:700, y:160, w:160, h:70, t:['consumer', 'map, validate,', 'reconcile']},
     {x:940, y:160, w:220, h:70, k:'db', t:['PostgreSQL', 'upsert idempotent']},
-    {x:700, y:30, w:160, h:56, k:'hex', hot:true, t:['deheus.retry']},
+    {x:700, y:30, w:160, h:56, k:'hex', hot:true, t:['feedmill.retry']},
     {x:460, y:30, w:170, h:56, hot:true, t:['q.retry.5s', 'TTL 5 giây']},
-    {x:700, y:300, w:160, h:56, k:'hex', hot:true, t:['deheus.dlx']},
+    {x:700, y:300, w:160, h:56, k:'hex', hot:true, t:['feedmill.dlx']},
     {x:460, y:290, w:170, h:40, hot:true, t:['q.sales_order.dlq']},
     {x:460, y:340, w:170, h:40, hot:true, t:['q.weighing_ticket.dlq']},
   ],

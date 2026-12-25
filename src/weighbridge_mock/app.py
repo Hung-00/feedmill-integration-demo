@@ -23,7 +23,7 @@ DEVIATION_RATE = float(os.getenv("DEVIATION_RATE", "0.15"))
 MAX_TICKETS = int(os.getenv("WB_MAX_TICKETS", "5000"))
 
 SOAP_NS = "http://schemas.xmlsoap.org/soap/envelope/"
-WB_NS = "http://deheus.local/weighbridge"
+WB_NS = "http://feedmill.local/weighbridge"
 # Trạm cân chỉ quan tâm khối lượng thực, nên hiểu cả "BAO"
 UNIT_KG = {"BAG": 25, "BAO": 25, "TON": 1000, "KG": 1}
 

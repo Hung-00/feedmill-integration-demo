@@ -64,7 +64,7 @@ def test_unknown_status_is_mapping_error():
 
 SOAP_OK = b"""<?xml version='1.0' encoding='utf-8'?>
 <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body>
-<GetTicketsResponse xmlns="http://deheus.local/weighbridge"><Tickets>
+<GetTicketsResponse xmlns="http://feedmill.local/weighbridge"><Tickets>
 <Ticket><TicketNo>70001</TicketNo><TruckPlate>51C-123.45</TruckPlate><OrderRef>4500000001</OrderRef>
 <GrossKg>19510</GrossKg><TareKg>12000</TareKg><WeighedAt>2026-11-19T08:00:00+00:00</WeighedAt></Ticket>
 </Tickets></GetTicketsResponse></soap:Body></soap:Envelope>"""

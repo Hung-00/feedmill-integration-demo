@@ -28,7 +28,7 @@
 | # | Step | Abort / rollback condition |
 |---|------|----------------------------|
 | 1 | Infra pre-check (RabbitMQ, PostgreSQL healthy) | Abort, nothing changed |
-| 2 | Build image `deheus/integration:<version>` (an existing tag is reused, never rebuilt) | Abort, nothing changed |
+| 2 | Build image `feedmill/integration:<version>` (an existing tag is reused, never rebuilt) | Abort, nothing changed |
 | 3 | `pg_dump` backup → `deploy/backups/` | Abort, nothing changed |
 | 4 | Replace container (queues buffer messages meanwhile) | **Auto-rollback** if the container cannot start |
 | 5 | Health gate: `/health` returns 200 **and** reports the new version within 60 s | **Auto-rollback** to the previous version |
@@ -66,7 +66,7 @@ On success the running version and config are saved in `.env` (`IMAGE_TAG`, `UNI
 ./deploy/deploy.sh <previous-version>                # local
 ./deploy/aws/release.sh <previous-version>           # AWS: reuses the image already in ECR
 # Local, if the DB schema changed and is incompatible:
-docker compose exec -T postgres psql -U deheus integration < deploy/backups/pre-<version>-<ts>.sql
+docker compose exec -T postgres psql -U feedmill integration < deploy/backups/pre-<version>-<ts>.sql
 ```
 
 ## 5. Troubleshooting
