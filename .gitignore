@@ -1,5 +1,18 @@
 __pycache__/
 .pytest_cache/
+.venv/
 data/rejects/
 deploy/backups/
-deploy/.current_version
+
+# Trạng thái deploy local (IMAGE_TAG, UNIT_ALIASES) do deploy/deploy.sh ghi
+.env
+.env.tmp
+
+# Terraform: state chứa mật khẩu sinh ngẫu nhiên → không commit
+deploy/aws/terraform/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+crash.log
+deploy/aws/.taskdef*.json
+*.tfplan

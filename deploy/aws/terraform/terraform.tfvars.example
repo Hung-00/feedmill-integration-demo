@@ -1,0 +1,13 @@
+# Copy thành terraform.tfvars (đã gitignore) để chỉnh theo tài khoản AWS của bạn. Mọi biến đều có mặc định.
+
+# region      = "ap-southeast-1"
+# aws_profile = "default"
+
+# Region đã đủ quota 5 VPC, hoặc công ty cấp sẵn VPC → triển khai vào VPC có sẵn.
+# VPC cần có Internet Gateway và bật DNS hostnames. Chọn offset để 4 subnet /24 của project
+# (offset+1, offset+2, offset+11, offset+12) không trùng subnet đang có.
+# existing_vpc_id      = "vpc-0123456789abcdef0"
+# subnet_netnum_offset = 200
+
+# Nhận email khi có message vào DLQ (phải bấm xác nhận trong email AWS gửi)
+# alert_email = "you@example.com"

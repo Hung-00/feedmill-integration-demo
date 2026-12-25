@@ -19,6 +19,7 @@ from pathlib import Path
 MAX_MOISTURE_PCT = 13.0
 MAX_YIELD_DEVIATION_PCT = 2.0
 REQUIRED = ["BatchID", "Line", "Recipe", "StartTime", "EndTime", "TargetKg", "ActualKg"]
+EXTRA_COLUMNS = "_extra_columns"  # tên cột chứa giá trị thừa khi một dòng có nhiều cột hơn header
 
 
 class RowError(ValueError):
@@ -81,16 +82,22 @@ def transform_row(row: dict) -> dict:
 def extract_transform(path: Path) -> tuple[list[dict], list[dict], int]:
     records, rejects, seen = [], [], set()
     with path.open(encoding="utf-8-sig", newline="") as f:
-        rows = list(csv.DictReader(f, delimiter=";"))
+        rows = list(csv.DictReader(f, delimiter=";", restkey=EXTRA_COLUMNS))
     for line_no, row in enumerate(rows, start=2):  # dòng 1 là header
+        extra = row.pop(EXTRA_COLUMNS, None)
         try:
+            if extra:
+                raise RowError(f"thừa {len(extra)} cột so với header (dấu ';' lạc trong dữ liệu?)")
             rec = transform_row(row)
             if rec["batch_id"] in seen:
                 raise RowError(f"BatchID {rec['batch_id']} bị trùng trong file")
             seen.add(rec["batch_id"])
             records.append(rec)
         except RowError as e:
-            rejects.append({"line": line_no, "reason": str(e), **row})
+            reject = {"line": line_no, "reason": str(e), **row}
+            if extra:
+                reject[EXTRA_COLUMNS] = ";".join(extra)
+            rejects.append(reject)
     return records, rejects, len(rows)
 
 
@@ -98,8 +105,10 @@ def write_rejects(path: Path, rejects: list[dict]) -> Path:
     out_dir = path.parent.parent / "rejects"
     out_dir.mkdir(parents=True, exist_ok=True)
     out = out_dir / f"{path.stem}.rejects.csv"
+    # Hợp tất cả các cột (giữ thứ tự): dòng thiếu/thừa cột không làm hỏng file reject
+    fieldnames = list(dict.fromkeys(k for r in rejects for k in r))
     with out.open("w", encoding="utf-8-sig", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=list(rejects[0].keys()), delimiter=";")
+        writer = csv.DictWriter(f, fieldnames=fieldnames, delimiter=";")
         writer.writeheader()
         writer.writerows(rejects)
     return out
@@ -125,6 +134,9 @@ def run(target: Path, dry_run: bool = False) -> int:
         total_rejected += len(rejects)
         flagged = [r for r in records if r["quality_flag"] != "OK"]
 
+        # Ghi file reject TRƯỚC khi commit DB: nếu ghi file lỗi thì file chưa bị đánh dấu "đã load"
+        # → lần chạy sau xử lý lại, không bị mất danh sách dòng lỗi. Dry-run không ghi gì cả.
+        out = write_rejects(path, rejects) if rejects and not dry_run else None
         if not dry_run:
             db.load_production_batches(path.name, checksum, records, rows_in, len(rejects))
         mode = "DRY-RUN" if dry_run else "LOADED"
@@ -133,10 +145,9 @@ def run(target: Path, dry_run: bool = False) -> int:
         for r in flagged:
             print(f"   ⚠ {r['batch_id']} ({r['line']}/{r['recipe']}): {r['quality_flag']} "
                   f"– ẩm {r['moisture_pct']}%, lệch {r['yield_deviation_pct']}%")
-        if rejects:
-            out = write_rejects(path, rejects)
-            for rj in rejects:
-                print(f"   ✗ dòng {rj['line']} ({rj.get('BatchID') or '?'}): {rj['reason']}")
+        for rj in rejects:
+            print(f"   ✗ dòng {rj['line']} ({rj.get('BatchID') or '?'}): {rj['reason']}")
+        if out:
             print(f"   → chi tiết dòng lỗi: {out}")
     return total_rejected
 

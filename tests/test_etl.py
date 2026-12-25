@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from etl.production_etl import RowError, extract_transform, parse_decimal, transform_row
+from etl.production_etl import RowError, extract_transform, parse_decimal, run, transform_row, write_rejects
 
 SAMPLE = Path(__file__).parent.parent / "data" / "inbox" / "MIXER_EXPORT_20261119.csv"
 
@@ -48,3 +48,27 @@ def test_sample_file():
     assert rows_in == 11
     assert len(records) == 7
     assert {r["line"] for r in rejects} == {7, 8, 10, 11}  # thiếu số, giờ ngược, trùng BatchID, sai định dạng giờ
+
+
+HEADER = "BatchID;Line;Recipe;StartTime;EndTime;TargetKg;ActualKg;MoisturePct;Operator"
+
+
+def test_row_with_extra_columns_is_rejected_and_written(tmp_path):
+    f = tmp_path / "inbox" / "X.csv"
+    f.parent.mkdir()
+    ok = "B1;MIX-01;FD-SOW;19/11/2026 06:00;19/11/2026 06:12;4.000;3.987,5;12,1;An"
+    extra = "B2;MIX-01;FD-SOW;19/11/2026 07:00;19/11/2026 07:12;4.000;3.990,0;12,0;Nguyễn; Văn An"  # ';' lạc
+    f.write_text("\n".join([HEADER, ok, extra]), encoding="utf-8")
+    records, rejects, _ = extract_transform(f)
+    assert [r["batch_id"] for r in records] == ["B1"]
+    assert rejects[0]["line"] == 3 and "thừa 1 cột" in rejects[0]["reason"]
+    header = write_rejects(f, rejects).read_text(encoding="utf-8-sig").splitlines()[0]
+    assert header.endswith("_extra_columns")
+
+
+def test_dry_run_writes_no_files(tmp_path):
+    inbox = tmp_path / "inbox"
+    inbox.mkdir()
+    (inbox / SAMPLE.name).write_bytes(SAMPLE.read_bytes())
+    assert run(inbox, dry_run=True) == 4
+    assert not (tmp_path / "rejects").exists()

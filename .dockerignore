@@ -1,0 +1,11 @@
+# Chỉ những gì image cần mới được gửi vào build context.
+# data/rejects chứa dữ liệu vận hành (tên người vận hành...) → không được lọt vào image.
+.git
+.env
+.env.tmp
+.venv
+**/__pycache__
+.pytest_cache
+data/rejects
+deploy
+docs

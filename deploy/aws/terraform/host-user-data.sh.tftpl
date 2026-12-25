@@ -1,0 +1,68 @@
+#!/bin/bash
+# Khởi tạo EC2 host lúc boot lần đầu: Docker + RabbitMQ + mock ERP + mock trạm cân.
+# Container chạy với --restart unless-stopped → tự lên lại sau stop/start instance (pause.sh / resume.sh).
+# Đây là template của Terraform: biến bash có ngoặc nhọn phải viết thêm một dấu $ ở đầu để Terraform bỏ qua.
+set -euo pipefail
+exec > >(tee -a /var/log/feedmill-bootstrap.log) 2>&1
+
+REGION="${region}"
+REPO="${repo_url}"
+IMAGE="${repo_url}:${image_tag}"
+LOG_GROUP="${log_group}"
+
+echo "== swap 1 GB (t4g.micro chỉ có 1 GB RAM)"
+if ! swapon --show | grep -q /swapfile; then
+  dd if=/dev/zero of=/swapfile bs=1M count=1024 status=none
+  chmod 600 /swapfile
+  mkswap /swapfile
+  swapon /swapfile
+  echo "/swapfile swap swap defaults 0 0" >> /etc/fstab
+fi
+
+echo "== Docker"
+dnf install -y docker
+systemctl enable --now docker
+
+param() {
+  aws ssm get-parameter --region "$REGION" --with-decryption --name "$1" --query Parameter.Value --output text
+}
+RABBIT_PASS="$(param '${rabbit_pass_param}')"
+ADMIN_TOKEN="$(param '${admin_token_param}')"
+
+echo "== Kéo image từ ECR (thử lại tới khi image có trên ECR)"
+for attempt in $(seq 1 30); do
+  if aws ecr get-login-password --region "$REGION" | docker login --username AWS --password-stdin "$${REPO%%/*}" \
+     && docker pull "$IMAGE"; then
+    break
+  fi
+  echo "lần $attempt chưa kéo được $IMAGE, thử lại sau 20s"
+  sleep 20
+done
+
+docker network inspect feedmill >/dev/null 2>&1 || docker network create feedmill
+
+logopts() {
+  echo "--log-driver=awslogs --log-opt awslogs-region=$REGION --log-opt awslogs-group=$LOG_GROUP --log-opt awslogs-stream=$1"
+}
+
+echo "== RabbitMQ (management UI chỉ nghe ở 127.0.0.1 → truy cập qua SSM port forwarding)"
+docker run -d --name rabbitmq --hostname rabbitmq --restart unless-stopped --network feedmill \
+  -p 5672:5672 -p 127.0.0.1:15672:15672 \
+  -v rabbitmq-data:/var/lib/rabbitmq \
+  -e RABBITMQ_DEFAULT_USER='${rabbit_user}' -e RABBITMQ_DEFAULT_PASS="$RABBIT_PASS" \
+  $(logopts rabbitmq) \
+  public.ecr.aws/docker/library/rabbitmq:3.13-management
+
+echo "== Mock ERP (sau API Gateway ở đường dẫn /erp → --root-path cho Swagger UI)"
+docker run -d --name erp --restart unless-stopped --network feedmill -p 8001:8001 \
+  -e ERP_ORDER_INTERVAL=20 -e ERP_BAD_DATA_RATE=0.1 -e ADMIN_TOKEN="$ADMIN_TOKEN" \
+  $(logopts erp) \
+  "$IMAGE" uvicorn erp_mock.app:app --host 0.0.0.0 --port 8001 --root-path /erp
+
+echo "== Mock trạm cân (cân nhanh hơn tốc độ ra đơn để không dồn hàng chờ khi chạy dài ngày)"
+docker run -d --name weighbridge --restart unless-stopped --network feedmill -p 8002:8002 \
+  -e ERP_URL=http://erp:8001 -e TICKET_INTERVAL=15 \
+  $(logopts weighbridge) \
+  "$IMAGE" uvicorn weighbridge_mock.app:app --host 0.0.0.0 --port 8002
+
+echo "== Bootstrap xong"

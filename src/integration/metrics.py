@@ -34,4 +34,4 @@ def _fmt(name: str, labels: tuple) -> str:
 
 
 def render() -> str:
-    return "\n".join(f"deheus_{k} {v}" for k, v in sorted(snapshot().items())) + "\n"
+    return "\n".join(f"feedmill_{k} {v}" for k, v in sorted(snapshot().items())) + "\n"

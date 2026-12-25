@@ -12,8 +12,8 @@ from typing import Callable
 
 import uvicorn
 
-from . import broker, config, db, metrics
-from .api import WORKERS, app
+from . import broker, config, db, metrics, selfcheck
+from .api import STARTUP_PROBLEMS, WORKERS, app
 from .connectors import ErpClient, WeighbridgeClient
 from .handlers import HANDLERS
 
@@ -87,11 +87,18 @@ def start_thread(name: str, target, *args):
 
 def main():
     log.info("Integration service v%s khởi động (unit aliases: %s)", config.APP_VERSION, config.UNIT_ALIASES or "-")
-    db.init_schema()
-    erp, wb = ErpClient(), WeighbridgeClient()
-    start_thread("consumer", consumer_loop)
-    start_thread("erp-poller", poll_loop, "erp", lambda pub: sync_erp_orders(erp, pub))
-    start_thread("weighbridge-poller", poll_loop, "weighbridge", lambda pub: sync_weighbridge_tickets(wb, pub))
+    problems = selfcheck.startup_problems(config.UNIT_ALIASES, config.RECONCILE_TOLERANCE_PCT,
+                                          config.POLL_INTERVAL, config.FAIL_HEALTHCHECK)
+    if problems:
+        # Bản lỗi KHÔNG chạy poller/consumer → không chạm vào dữ liệu; health trả 503 để bị rollback
+        STARTUP_PROBLEMS.extend(problems)
+        log.error("Self-check không đạt, không khởi động poller/consumer: %s", "; ".join(problems))
+    else:
+        db.init_schema()
+        erp, wb = ErpClient(), WeighbridgeClient()
+        start_thread("consumer", consumer_loop)
+        start_thread("erp-poller", poll_loop, "erp", lambda pub: sync_erp_orders(erp, pub))
+        start_thread("weighbridge-poller", poll_loop, "weighbridge", lambda pub: sync_weighbridge_tickets(wb, pub))
     uvicorn.run(app, host="0.0.0.0", port=8080, log_level="warning")
 
 

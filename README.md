@@ -1,115 +1,182 @@
-# De Heus Integration Demo – Kỹ sư Kết nối & Triển khai hệ thống
+# Feed Mill Systems Integration on AWS
 
-Demo mô phỏng bài toán tích hợp tại một nhà máy thức ăn chăn nuôi:
-**ERP (đơn bán hàng) ↔ Middleware ↔ Trạm cân xe (legacy SOAP) ↔ Dữ liệu dây chuyền trộn (ETL)**,
-kèm quy trình **deploy có health gate, auto-rollback và runbook**.
+A demo integration platform for an animal feed mill. It connects an **ERP** (REST), a **legacy truck weighbridge**
+(SOAP) and **mixing-line production data** (CSV) through a RabbitMQ middleware layer into PostgreSQL.
+It runs locally with Docker Compose or on **AWS** with Terraform (ECS Fargate, RDS, API Gateway).
 
-## Đối chiếu với JD
+The ERP and the weighbridge are simulated, and the AWS environment is only created when needed, so there is no
+permanent live endpoint.
 
-| Yêu cầu trong JD | Demo ở đâu |
-|---|---|
-| Tích hợp ứng dụng, database, hệ thống bên thứ 3 qua API/middleware | [src/integration/](src/integration/): ERP REST + trạm cân SOAP → RabbitMQ → PostgreSQL |
-| REST, SOAP | [connectors.py](src/integration/connectors.py), [erp_mock](src/erp_mock/app.py), [weighbridge_mock](src/weighbridge_mock/app.py) |
-| RabbitMQ / Kafka, middle layer | [broker.py](src/integration/broker.py): topic exchange, publisher confirm, retry queue (TTL), DLQ, replay |
-| Data mapping, transformation, synchronization | [mapping.py](src/integration/mapping.py): field SAP → canonical, quy đổi BAG/TON → kg; đồng bộ incremental theo watermark |
-| ETL tools & phương pháp tích hợp dữ liệu | [production_etl.py](src/etl/production_etl.py): CSV thiết bị → validate → load, file reject, idempotent theo checksum |
-| SQL, data modeling | [db.py](src/integration/db.py): schema, upsert idempotent, chống message cũ ghi đè |
-| Custom script, hỗ trợ testing & validation | [tests/](tests/): 22 unit test |
-| Deployment plan, runbook, rollback | [deploy/deploy.sh](deploy/deploy.sh), [deploy/RUNBOOK.md](deploy/RUNBOOK.md) |
-| Monitoring & troubleshooting | `/health`, `/metrics` (Prometheus), `/status`, DLQ replay trong [api.py](src/integration/api.py) |
-| Documentation & communication | README này, RUNBOOK (tiếng Anh) kèm mẫu thông báo cho stakeholder |
-| Docker (điểm cộng) | [Dockerfile](Dockerfile), [docker-compose.yml](docker-compose.yml) |
-| ERP & thiết bị ngành thức ăn chăn nuôi (điểm cộng) | ERP kiểu SAP, trạm cân xe, mixer export |
+> The detailed documents under [docs/](docs/ARCHITECTURE.md) and [deploy/aws/](deploy/aws/README.md) are in Vietnamese;
+> the [runbook](deploy/RUNBOOK.md) is in English.
 
-## Kiến trúc
+## AWS architecture
 
 ```mermaid
 flowchart LR
-    ERP[Mock ERP<br/>REST/JSON<br/>SAP fields] -- poll changed_since --> P1[erp-poller]
-    WB[Mock trạm cân<br/>SOAP/XML legacy] -- GetTickets --> P2[weighbridge-poller]
-    P1 & P2 -- publish + confirm --> EX{{deheus.integration<br/>topic exchange}}
+    NET((Internet)) -- HTTPS --> APIGW[API Gateway<br/>throttling, access logs]
+    subgraph VPC[VPC, 2 Availability Zones]
+        LINK[VPC link]
+        subgraph PUB[Public subnets, no inbound from the Internet]
+            ECS[ECS Fargate<br/>integration service, ETL]
+            HOST[EC2<br/>RabbitMQ, mock ERP and weighbridge]
+        end
+        subgraph DATA[Data subnets, no Internet route]
+            RDS[(RDS PostgreSQL)]
+        end
+    end
+    APIGW --> LINK --> ECS & HOST
+    ECS -- AMQP, HTTP --> HOST
+    ECS -- 5432 --> RDS
+    ECS & HOST -- logs --> CW[CloudWatch alarms<br/>SNS]
+```
+
+### Network and security
+
+- API Gateway is the only public entry point. No security group accepts inbound traffic from `0.0.0.0/0`.
+- Security groups reference each other tier by tier: VPC link → application → database.
+- The database subnets have their own route table with no Internet route, and RDS is not publicly accessible.
+- The EC2 host is managed through SSM Session Manager, with no SSH. IMDSv2 is required.
+- Secrets are generated and kept in SSM Parameter Store. RDS and EBS storage is encrypted.
+- ECR image tags are immutable and scanned on push. The container runs as a non-root user.
+
+### Cost
+
+Estimated on-demand prices for `ap-southeast-1`, December 2026:
+
+| Item | USD per month |
+|---|---|
+| RDS db.t4g.micro + 20 GB gp3 | 21.0 |
+| ECS Fargate ARM64, 0.25 vCPU / 0.5 GB | 9.0 |
+| EC2 t4g.micro + 10 GB gp3 | 8.7 |
+| 2 public IPv4 addresses | 7.3 |
+| Private DNS zone, Cloud Map, CloudWatch, API Gateway, ECR | ~1.5 |
+| **Total, running continuously** | **~47** |
+| Paused with `pause.sh` (storage only) | ~4.5 |
+
+| Choice | Alternative avoided | Trade-off |
+|---|---|---|
+| Public IPs for outbound traffic, no inbound rules | NAT Gateway, ~$43/month | Production should use private subnets with NAT or VPC endpoints |
+| API Gateway + VPC link + Cloud Map | Load balancer, ~$18/month | Fine for demo traffic; 10 requests/s limit configured |
+| RabbitMQ on a small EC2 host | Amazon MQ, ~$125/month | Self-managed and single-node |
+| Single-AZ RDS | Multi-AZ, about double the cost | No automatic failover |
+
+## Data flow
+
+```mermaid
+flowchart LR
+    ERP[Mock ERP<br/>REST/JSON] -- poll changes --> P1[erp-poller]
+    WB[Mock weighbridge<br/>SOAP/XML] -- GetTickets --> P2[weighbridge-poller]
+    P1 & P2 -- publish + confirm --> EX{{feedmill.integration<br/>topic exchange}}
     EX --> Q1[q.sales_order] & Q2[q.weighing_ticket]
-    Q1 & Q2 --> C[consumer<br/>map · validate · reconcile]
-    C -- lỗi tạm thời --> R[q.retry.5s<br/>TTL] --> EX
-    C -- lỗi dữ liệu --> DLQ[(*.dlq)]
+    Q1 & Q2 --> C[consumer<br/>map, validate, reconcile]
+    C -- temporary error --> R[q.retry.5s<br/>TTL] --> EX
+    C -- data error --> DLQ[(*.dlq)]
     C --> DB[(PostgreSQL)]
     C -- DELIVERED --> ERP
     CSV[Mixer CSV export] --> ETL[ETL batch] --> DB
-    OPS[Ops API<br/>/health /metrics /status] -.-> C
 ```
 
-**Luồng nghiệp vụ:** ERP sinh đơn → middleware đồng bộ vào DB → xe được cân tại trạm cân → middleware
-so khối lượng tịnh với đơn (sai lệch cho phép ±0.5%) → nếu khớp thì ghi ngược `DELIVERED` về ERP, nếu không thì gắn cờ `DEVIATION`.
+Orders are synchronised from the ERP and trucks are weighed. The middleware then compares the net weight with the order
+(±0.5% tolerance). A match is written back to the ERP as `DELIVERED`; anything else is flagged as `DEVIATION`.
 
-### Các quyết định thiết kế đáng nói khi phỏng vấn
-- **At-least-once + idempotent consumer:** watermark chỉ tiến lên sau khi broker confirm. Phía nhận upsert theo `source_changed_at` nên message trùng hoặc đến muộn không ghi đè dữ liệu mới.
-- **Phân loại lỗi:** `RetryableError` (ERP down, phiếu cân tới trước đơn) → retry có trễ qua TTL queue, không chặn consumer. `MappingError` → vào thẳng DLQ kèm header `x-error`.
-- **Không mất dữ liệu khi deploy:** message nằm trong queue durable trong lúc thay container.
-- **Health gate gồm cả version:** chỉ coi là deploy thành công khi `/health` = 200 **và** trả về đúng version mới.
+### Design decisions
 
-## Chạy demo
+- **At-least-once delivery with idempotent consumers.** The watermark only advances after the broker confirms. Upserts use
+  `source_changed_at`, so duplicate or late messages never overwrite newer data.
+- **Errors are classified.** Temporary errors go to a delayed retry queue without blocking the consumer. Data errors go
+  straight to a dead-letter queue with the reason, and can be replayed after a fix.
+- **A bad release never touches data.** If the startup self-check fails, no worker starts, `/health` returns 503 and the
+  release rolls back.
+- **Liveness is separate from readiness.** A short database or broker outage does not make the orchestrator restart the service.
+- **Images are immutable.** One version is exactly one build, so a rollback runs the image that was already verified.
+
+## Run locally
 
 ```bash
-# Unit test (không cần Docker)
+# Unit tests (no Docker needed)
 pip install -r requirements.txt
 python -m pytest -q
 
-# ETL dry-run (không cần DB)
+# ETL dry run (no database needed)
 PYTHONPATH=src python -m etl.production_etl data/inbox --dry-run
 
-# Toàn bộ hệ thống
+# Whole system
 docker compose up -d --build
 ```
 
-| URL | Mô tả |
+If port 8080 is taken, add `OPS_PORT=18080` to `.env`.
+
+| URL | Description |
 |---|---|
-| http://localhost:8080/status | Tổng quan: số đơn, phiếu cân, queue, phiếu lệch gần đây |
-| http://localhost:8080/health · `/metrics` · `/docs` | Ops API |
+| http://localhost:8080/status | Orders, weighing tickets, queues, recent deviations |
+| http://localhost:8080/health, `/health/live`, `/metrics`, `/docs` | Ops API |
 | http://localhost:15672 | RabbitMQ UI (guest/guest) |
-| http://localhost:8001/docs | Swagger của mock ERP |
+| http://localhost:8001/docs | Mock ERP Swagger |
 
-## Kịch bản demo
+Admin endpoints (`/admin/*`) need the `X-Admin-Token` header. The local default is `local-dev-token`; change it with
+`ADMIN_TOKEN` in `.env`.
 
-**1. Luồng chuẩn:** mở `/status` và xem `sales_orders`, `tickets_ok` tăng dần.
-`docker compose logs -f integration` để xem log mapping và reconcile.
+## Scenarios
 
-**2. Dữ liệu lỗi → DLQ → sửa → replay (kịch bản đáng giá nhất)**
-- Khoảng 10% đơn ERP có đơn vị `BAO` (nhân viên nhập tiếng Việt) → vào `q.sales_order.dlq`. Có thể xem `x-error` trong RabbitMQ UI.
-- Sửa bằng cấu hình mapping và deploy bản mới:
-  ```bash
-  UNIT_ALIASES=BAO:BAG ./deploy/deploy.sh 1.1.0
-  curl -X POST localhost:8080/admin/dlq/q.sales_order.dlq/replay
-  ```
+**1. Bad data → dead-letter queue → fix → replay.** About 10% of ERP orders use the unknown unit `BAO`. They land in
+`q.sales_order.dlq`, and their weighing tickets follow after 5 retries. Fix the mapping, release, then replay orders first:
 
-**3. ERP chập chờn → retry/backoff:** `ERP_FAIL_RATE=0.4 docker compose up -d erp` → log hiện các lần retry, metric `http_errors_total` tăng, không mất dữ liệu nhờ watermark.
-
-**4. Race condition:** phiếu cân có thể tới trước khi đơn kịp đồng bộ → log `chưa được đồng bộ → retry 1/5` → tự khỏi sau vài giây.
-
-**5. Phát hiện lệch cân:** khoảng 15% phiếu thiếu 1.5–3% → `/status.recent_deviations`.
-
-**6. ETL dữ liệu sản xuất:**
 ```bash
-docker compose run --rm etl     # 7 dòng hợp lệ, 4 dòng loại → data/rejects/, 2 cảnh báo chất lượng
-docker compose run --rm etl     # chạy lại → SKIP (idempotent theo checksum)
+UNIT_ALIASES=BAO:BAG ./deploy/deploy.sh 1.1.0
+curl -X POST -H "X-Admin-Token: local-dev-token" localhost:8080/admin/dlq/q.sales_order.dlq/replay
+curl -X POST -H "X-Admin-Token: local-dev-token" localhost:8080/admin/dlq/q.weighing_ticket.dlq/replay
 ```
 
-**7. Deploy lỗi → auto-rollback:**
+**2. Unstable ERP → retry with backoff.** Turn failures on while the system is running (`{"fail_rate": 0}` turns them off):
+
 ```bash
-./deploy/deploy.sh 1.1.0                           # thành công
-FAIL_HEALTHCHECK=true ./deploy/deploy.sh 1.2.0     # health gate fail → tự rollback về 1.1.0
+curl -X POST -H "X-Admin-Token: local-dev-token" -H "Content-Type: application/json" \
+  -d '{"fail_rate": 0.4}' localhost:8001/admin/chaos
 ```
 
-## Cấu trúc
+**3. Weight deviations.** About 15% of tickets are 1.5–3% short and appear in `/status` under `recent_deviations`.
 
-```
-src/erp_mock/          Mock ERP (REST, field SAP)
-src/weighbridge_mock/  Mock trạm cân (SOAP)
-src/integration/       Middleware: connectors, mapping, broker, handlers, db, ops api, worker
-src/etl/               ETL batch dữ liệu mẻ trộn
-data/inbox/            File CSV mẫu (có dòng lỗi cố ý)
-deploy/                deploy.sh + RUNBOOK.md
-tests/                 Unit test mapping & ETL
+**4. Production data ETL.** Invalid rows go to `data/rejects/`. A second run skips files that were already loaded:
+
+```bash
+docker compose run --rm etl
 ```
 
-## Hướng mở rộng (nếu được hỏi)
-Thay polling bằng CDC (Debezium → Kafka), đặt API Gateway trước Ops API (auth, rate limit), có Prometheus + Grafana và alert khi DLQ > 0, dùng Kubernetes với readiness probe = `/health` cùng rolling update thay cho script, dùng `defusedxml` khi parse XML từ bên ngoài, và quản lý secrets bằng Vault hoặc K8s Secret.
+**5. Failed release → automatic rollback:**
+
+```bash
+./deploy/deploy.sh 1.1.0
+FAIL_HEALTHCHECK=true ./deploy/deploy.sh 1.2.0     # health gate fails, rolls back to 1.1.0
+```
+
+## Run on AWS
+
+```bash
+./deploy/aws/up.sh                                   # ~15 minutes: Terraform, image build, wait until healthy
+UNIT_ALIASES=BAO:BAG ./deploy/aws/release.sh 1.1.0   # rolling update on ECS
+FAIL_HEALTHCHECK=true ./deploy/aws/release.sh 1.2.0  # circuit breaker rolls back
+./deploy/aws/pause.sh                                # stop compute and database, keep storage
+./deploy/aws/down.sh                                 # delete everything
+```
+
+Prerequisites, operations and troubleshooting: [deploy/aws/README.md](deploy/aws/README.md) (Vietnamese).
+
+## Repository layout
+
+```
+src/erp_mock/          Mock ERP (REST)
+src/weighbridge_mock/  Mock weighbridge (SOAP)
+src/integration/       Middleware: connectors, mapping, broker, handlers, database, ops API, self-check, worker
+src/etl/               Batch ETL for mixing data
+data/inbox/            Sample CSV with deliberate errors
+deploy/                Local deploy script and runbook
+deploy/aws/            Terraform and scripts: up, release, run-etl, pause, resume, down
+docs/                  Architecture diagrams
+tests/                 Unit tests
+```
+
+## Next steps
+
+Change data capture (Debezium and Kafka) instead of polling, Prometheus and Grafana, CI/CD with GitHub Actions and OIDC,
+private subnets with Multi-AZ RDS, and secret rotation.
